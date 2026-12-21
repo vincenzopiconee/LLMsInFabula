@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:llm_in_fabula/screens/onboarding.dart';
+import 'package:llm_in_fabula/services/tts_manager.dart';
 import 'create_room_page.dart';
 import 'join_room_page.dart';
 
@@ -72,6 +73,7 @@ class HomePage extends StatelessWidget {
                               subtitle: "Host room & choose narrator",
                               width: 300,
                               onPressed: () {
+                                ttsManager.unlockAudio();
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(builder: (_) => CreateRoomPage()),
@@ -86,6 +88,7 @@ class HomePage extends StatelessWidget {
                               subtitle: "Enter code to play with friends",
                               width: 300,
                               onPressed: () {
+                                ttsManager.unlockAudio();
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(builder: (_) => JoinRoomPage()),
@@ -104,6 +107,7 @@ class HomePage extends StatelessWidget {
                               subtitle: "Host room & choose narrator",
                               width: 300,
                               onPressed: () {
+                                ttsManager.unlockAudio();
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(builder: (_) => CreateRoomPage()),
@@ -118,6 +122,7 @@ class HomePage extends StatelessWidget {
                               subtitle: "Enter code to play with friends",
                               width: 300,
                               onPressed: () {
+                                ttsManager.unlockAudio();
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(builder: (_) => JoinRoomPage()),

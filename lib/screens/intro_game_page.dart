@@ -1,12 +1,15 @@
 import 'dart:async';
 import '../functions/functions.dart';
+import '../models/story_record.dart';
 import '../services/ai_story_generator.dart';
+import '../services/narrator_profiles.dart';
+import '../services/role_data.dart';
+import '../widgets/narrator_story_box.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:llm_in_fabula/services/tts_manager.dart';
 import 'role_reveal_screen.dart';
-import '../services/role_data.dart';
 
 class IntroGamePage extends StatefulWidget {
   final String roomId;
@@ -24,30 +27,8 @@ class IntroGamePage extends StatefulWidget {
 
 class _IntroGamePageState extends State<IntroGamePage> {
   late DatabaseReference _roomRef;
-  bool _hasNavigatedToRole = false; 
-  bool _isGenerating = false; 
-  
-  // --- NUOVI STATI PER SINCRONIZZAZIONE ---
-
-  bool _isAudioLoading = false; 
-  String? _readyAudioFile;
-  bool _audioProcessed = false;
-  
-  // ----------------------------------------
-
-  // --- TYPEWRITER ---
-  String _displayedText = "";
-  Timer? _typewriterTimer;
-  final ScrollController _scrollController = ScrollController();
-  bool _isTyping = false;
-  // ------------------
-
-  final Map<String, String> _narratorAssetMap = {
-    'Bard storyteller': 'assets/images/bard.png',
-    'Dark Wizard': 'assets/images/wizard.png',
-    'Oracle': 'assets/images/oracle.png',
-    'Old folk': 'assets/images/folk.png',
-  };
+  bool _hasNavigatedToRole = false;
+  bool _isGenerating = false;
 
   @override
   void initState() {
@@ -63,61 +44,30 @@ class _IntroGamePageState extends State<IntroGamePage> {
   @override
   void dispose() {
     ttsManager.stop();
-    _typewriterTimer?.cancel();
-    _scrollController.dispose();
     super.dispose();
   }
 
-  void _startTypewriter(String fullText) {
-    if (_isTyping || _displayedText.isNotEmpty) return;
-
-    _isTyping = true;
-    _displayedText = "";
-    int currentIndex = 0;
-
-    _typewriterTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) {
-      if (currentIndex < fullText.length) {
-        if (mounted) {
-          setState(() {
-            _displayedText += fullText[currentIndex];
-            currentIndex++;
-          });
-          if (_scrollController.hasClients) {
-            _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-          }
-        }
-      } else {
-        _isTyping = false;
-        timer.cancel();
-      }
-    });
-  }
-
-  Future<void> _checkAndGenerateIntro() async {
+  Future<void> _checkAndGenerateIntro({bool forceRetry = false}) async {
     final snapshot = await _roomRef.get();
-    if (!snapshot.exists) return;
+    if (!snapshot.exists || snapshot.value is! Map) return;
 
     final data = snapshot.value as Map;
     final adminId = data['adminId'];
     final Map? stories = data['generated_stories'] as Map?;
+    final existing = StoryRecord.fromDynamic(
+      stories?['intro'],
+      fallbackSlot: 'intro',
+    );
 
-    if (stories != null && stories['intro'] != null) return;
+    if (!forceRetry && existing != null && (existing.isLoading || existing.isReady)) {
+      return;
+    }
     if (adminId != widget.uid) return;
 
-    setState(() => _isGenerating = true);
+    if (mounted) setState(() => _isGenerating = true);
     final aiGen = AiStoryGenerator(_roomRef);
-    await aiGen.generateStory('intro'); 
+    await aiGen.generateStory('intro', forceRetry: forceRetry);
     if (mounted) setState(() => _isGenerating = false);
-  }
-
-  void _toggleMute() {
-    setState(() {
-      ttsManager.toggleMute();
-      // Se abbiamo smutato (isMuted è falso) e il file esiste, fallo ripartire
-      if (!ttsManager.isMuted && _readyAudioFile != null) {
-        ttsManager.playAudioPath(_readyAudioFile);
-      }
-    });
   }
 
   @override
@@ -147,97 +97,65 @@ class _IntroGamePageState extends State<IntroGamePage> {
         body: StreamBuilder(
           stream: _roomRef.onValue,
           builder: (context, snapshot) {
-            if (snapshot.hasError) return Center(child: Text("Errore: ${snapshot.error}"));
-            
+            if (snapshot.hasError) {
+              return Center(child: Text("Errore: ${snapshot.error}"));
+            }
+
             if (snapshot.hasData && snapshot.data!.snapshot.value == null) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                 if (context.mounted) {
-                   onRoomClosed(context);
-                 }
+                if (context.mounted) {
+                  onRoomClosed(context);
+                }
               });
               return const Center(child: CircularProgressIndicator());
             }
 
             if (!snapshot.hasData || snapshot.data?.snapshot.value == null) {
-              return const Center(child: CircularProgressIndicator(color: Colors.white));
+              return const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              );
             }
 
             final data = snapshot.data!.snapshot.value as Map;
             final settings = data['settings'] as Map? ?? {};
-            final String narratorStyle = settings['llmNarrator']?.toString() ?? "Bard storyteller"; 
-            final String? narratorAsset = _narratorAssetMap[narratorStyle];
+            final String narratorStyle =
+                settings['llmNarrator']?.toString() ?? NarratorProfiles.defaultId;
             final String? state = data['state'];
             final String? adminId = data['adminId'];
-            
+
             final Map? stories = data['generated_stories'] as Map?;
-            final String? aiIntroText = stories?['intro'];
-            final String? narratorError = stories?['narrator_error'];
-            final bool hasNarratorError = narratorError != null || (aiIntroText?.startsWith('⚠️') ?? false);
-            final bool isStoryReady = aiIntroText != null && aiIntroText.isNotEmpty && !hasNarratorError;
+            final StoryRecord? story = StoryRecord.fromDynamic(
+              stories?['intro'],
+              fallbackSlot: 'intro',
+            );
+            final bool showLoading = story == null || story.isLoading;
             final bool amIAdmin = widget.uid == adminId;
-
-            // --- LOGICA SINCRONIZZAZIONE AUDIO + TESTO (PER TUTTI) ---
-            if (isStoryReady && !_isAudioLoading && !_audioProcessed) {
-              _isAudioLoading = true; 
-              
-              WidgetsBinding.instance.addPostFrameCallback((_) async {
-                String? audioFile = await ttsManager.generateAudioFile(aiIntroText, narratorStyle);
-                
-                if (context.mounted) {
-                  setState(() {
-                    _readyAudioFile = audioFile; 
-                    _isAudioLoading = false;
-                    _audioProcessed = true;
-                  });
-
-                  if (audioFile != null && !ttsManager.isMuted) {
-                    ttsManager.playAudioPath(audioFile); 
-                  }
-                  _startTypewriter(aiIntroText); 
-                }
-              });
-            }
-
-            // --- GESTIONE STATI DI CARICAMENTO / ERRORE ---
-            bool showLoading = false;
-            String loadingMessage = "";
-
-            if (hasNarratorError) {
-              showLoading = false;
-              if (_displayedText.isEmpty) {
-                _displayedText = (aiIntroText != null && !aiIntroText.startsWith('⚠️'))
-                    ? aiIntroText
-                    : "The narrator was momentarily lost for words...\nYou may continue with the game.";
-              }
-            } else if (!isStoryReady) {
-              showLoading = true;
-              loadingMessage = _isGenerating ? "The narrator is writing..." : "Waiting for the narrator...";
-            } else if (_isAudioLoading) {
-              showLoading = true;
-              loadingMessage = "The narrator is clearing their throat...";
-            }
 
             if (state == 'reveal_roles' && !_hasNavigatedToRole) {
               final myData = data['players']?[widget.uid];
               final myRole = myData?['role'] ?? 'Farmer';
               _hasNavigatedToRole = true;
               WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!context.mounted) return;
                 final roleData = rolesData[myRole] ?? rolesData['Farmer']!;
                 Navigator.of(context).pushReplacement(
-                  MaterialPageRoute(builder: (context) => RoleRevealScreen(
-                    roleName: roleData.name,
-                    roleImage: roleData.image,
-                    roleDescription: roleData.description,
-                    roleColor: roleData.color,
-                    roomId: widget.roomId,
-                    uid: widget.uid,
-                  )),
+                  MaterialPageRoute(
+                    builder: (context) => RoleRevealScreen(
+                      roleName: roleData.name,
+                      roleImage: roleData.image,
+                      roleDescription: roleData.description,
+                      roleColor: roleData.color,
+                      roomId: widget.roomId,
+                      uid: widget.uid,
+                    ),
+                  ),
                 );
               });
             }
 
             final screenWidth = MediaQuery.of(context).size.width;
-            final horizontalPadding = screenWidth > 900 ? 64.0 : (screenWidth > 600 ? 40.0 : 24.0);
+            final horizontalPadding =
+                screenWidth > 900 ? 64.0 : (screenWidth > 600 ? 40.0 : 24.0);
 
             return SafeArea(
               child: Padding(
@@ -273,21 +191,26 @@ class _IntroGamePageState extends State<IntroGamePage> {
                           padding: const EdgeInsets.symmetric(horizontal: 8.0),
                           child: Text(
                             'Once upon a time...',
-                            style: textTheme.titleLarge!.copyWith(fontSize: 40, color: colorScheme.onPrimary),
+                            style: textTheme.titleLarge!.copyWith(
+                              fontSize: 40,
+                              color: colorScheme.onPrimary,
+                            ),
                             textAlign: TextAlign.center,
                           ),
                         ),
                         const SizedBox(height: 12),
-
                         Flexible(
-                          flex: imageFlex, 
+                          flex: imageFlex,
                           child: Center(
                             child: AspectRatio(
                               aspectRatio: 16 / 9,
                               child: Container(
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(color: colorScheme.secondary, width: 3),
+                                  border: Border.all(
+                                    color: colorScheme.secondary,
+                                    width: 3,
+                                  ),
                                 ),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(15),
@@ -300,98 +223,27 @@ class _IntroGamePageState extends State<IntroGamePage> {
                             ),
                           ),
                         ),
-
                         const SizedBox(height: 16),
-
-                        // Area Testo / Caricamento
                         Expanded(
-                          flex: boxFlex, 
-                          child: Container(
-                            width: double.infinity,
-                            decoration: BoxDecoration(
+                          flex: boxFlex,
+                          child: NarratorStoryBox(
+                            narratorId: narratorStyle,
+                            story: story,
+                            backgroundColor: colorScheme.secondary,
+                            foregroundColor: colorScheme.onSecondary,
+                            border: Border.all(
                               color: colorScheme.secondary,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: colorScheme.secondary, width: 3),
+                              width: 3,
                             ),
-                        padding: const EdgeInsets.all(18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // --- HEADER DEL BOX DI TESTO CON BOTTONE MUTE ---
-                            Row(
-                              children: [
-                                Container(
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(color: Colors.orange, width: 3),
-                                  ),
-                                  child: CircleAvatar(
-                                    radius: 26,
-                                    backgroundColor: Colors.grey[200],
-                                    backgroundImage: narratorAsset != null
-                                        ? AssetImage(narratorAsset)
-                                        : const AssetImage('assets/images/placeholder.png'),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded( // Usa Expanded per evitare overflow del testo
-                                  child: Text(
-                                    narratorStyle,
-                                    style: textTheme.bodyMedium!.copyWith(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 20,
-                                      color: colorScheme.onSecondary,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                // --- PULSANTE MUTE AGGIUNTO QUI ---
-                                IconButton(
-                                  onPressed: _toggleMute,
-                                  icon: Icon(
-                                    // Legge lo stato dal singleton
-                                    ttsManager.isMuted ? Icons.volume_off : Icons.volume_up,
-                                    color: colorScheme.onSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 16),
-                            
-                            Expanded(
-                              child: showLoading ? 
-                              Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    CircularProgressIndicator(color: colorScheme.onSecondary),
-                                    const SizedBox(height: 10),
-                                    Text(
-                                      loadingMessage,
-                                      style: TextStyle(color: colorScheme.onSecondary),
-                                    )
-                                  ],
-                                ),
-                              ) : 
-                              SingleChildScrollView(
-                                controller: _scrollController,
-                                child: Text(
-                                  _displayedText,
-                                  style: textTheme.bodyMedium!.copyWith(
-                                    fontSize: 20,
-                                    color: colorScheme.onSecondary,
-                                    height: 1.4,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+                            borderRadius: 18,
+                            writingMessage: 'The narrator is writing...',
+                            waitingMessage: 'Waiting for the narrator...',
+                            isGeneratingLocal: _isGenerating,
+                            isHost: amIAdmin,
+                            onRetry: () => _checkAndGenerateIntro(forceRetry: true),
+                          ),
                         ),
-                      ),
-                    ),
-                    
                         Spacer(flex: spacerTopFlex),
-
                         if (amIAdmin)
                           SizedBox(
                             width: 200,
@@ -406,13 +258,16 @@ class _IntroGamePageState extends State<IntroGamePage> {
                                   borderRadius: BorderRadius.circular(14),
                                 ),
                               ),
-                              // Abilita bottone solo se TUTTO è pronto
-                              onPressed: (!showLoading) 
-                                ? () async {
-                                    await ttsManager.stop();
-                                    await _roomRef.update({'state': 'reveal_roles'});
-                                  } 
-                                : null,
+                              onPressed: (!showLoading)
+                                  ? () async {
+                                      ttsManager.unlockAudio();
+                                      await ttsManager.stop();
+                                      await _roomRef.update({
+                                        'state': 'reveal_roles',
+                                        'generated_stories/intro/audioBase64': null,
+                                      });
+                                    }
+                                  : null,
                               child: Text(
                                 'Continue',
                                 style: TextStyle(
@@ -431,7 +286,6 @@ class _IntroGamePageState extends State<IntroGamePage> {
                             ),
                             textAlign: TextAlign.center,
                           ),
-                        
                         Spacer(flex: spacerBottomFlex),
                       ],
                     );
@@ -441,7 +295,7 @@ class _IntroGamePageState extends State<IntroGamePage> {
             );
           },
         ),
-      )
+      ),
     );
   }
 }

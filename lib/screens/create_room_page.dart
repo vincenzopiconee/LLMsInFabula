@@ -1,8 +1,11 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'lobby_page.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../services/lobby_service.dart';
+import '../services/narrator_profiles.dart';
+import '../services/tts_manager.dart';
 
 class CreateRoomPage extends StatefulWidget {
   const CreateRoomPage({super.key});
@@ -26,31 +29,8 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
 
   int get _effectiveRolePlayers => _isClassicMode ? (_numPlayers - 1) : _numPlayers; 
 
-  // Stato per LLM Narrator (Omissis... lista narratori invariata)
-  final List<Map<String, dynamic>> _narratorList = [
-    {
-      "id": "Bard storyteller",
-      "description": "A classic storyteller weaving an immersive tale with warm, poetic, and descriptive language.",
-      "asset": "assets/images/bard.png",
-    },
-    {
-      "id": "Dark Wizard",
-      "description": "A faceless shadow with an eerie, gothic presence, speaking in cryptic whispers.",
-      "asset": "assets/images/wizard.png",
-    },
-    {
-      "id": "Oracle",
-      "description": "A mystical voice delivering prophecies in a slow, rhythmic, and enigmatic tone.",
-      "asset": "assets/images/oracle.png",
-    },
-    {
-      "id": "Old folk",
-      "description": "A village member recounting personal events with a simple, direct, and down-to-earth style.",
-      "asset": "assets/images/folk.png",
-    },
-  ];
-  
   late String _llmNarrator;
+  String? _playingDemoId;
 
   final Map<String, int> _gameRoles = {
     "Wolves": 1,
@@ -75,14 +55,37 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
   @override
   void initState() {
     super.initState();
-    _llmNarrator = _narratorList.first['id'] as String;
+    _llmNarrator = NarratorProfiles.defaultId;
     _calculateBalancedRoles(_numPlayers);
   }
 
   @override
   void dispose() {
+    ttsManager.stop();
     nameController.dispose();
     super.dispose();
+  }
+
+  Future<void> _playNarratorDemo(String narratorId) async {
+    ttsManager.unlockAudio();
+    if (_playingDemoId == narratorId) {
+      await ttsManager.stop();
+      if (mounted) setState(() => _playingDemoId = null);
+      return;
+    }
+
+    setState(() => _playingDemoId = narratorId);
+    final result = await ttsManager.playDemoVoice(
+      narratorId,
+      onEnded: () {
+        if (mounted && _playingDemoId == narratorId) {
+          setState(() => _playingDemoId = null);
+        }
+      },
+    );
+    if (mounted && result != AudioPlayResult.playing && _playingDemoId == narratorId) {
+      setState(() => _playingDemoId = null);
+    }
   }
 
   /// Bilanciamento ruoli (Invariato)
@@ -174,6 +177,12 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
   }
 
   Future<void> createRoom() async {
+    ttsManager.unlockAudio();
+    await ttsManager.stop();
+    if (mounted && _playingDemoId != null) {
+      setState(() => _playingDemoId = null);
+    }
+    if (!mounted) return;
     String nickname = nameController.text.trim();
 
     if (nickname.isEmpty) {
@@ -221,7 +230,10 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
       // Aspettiamo conferma dal server per MAX 2.5 secondi.
       // Se il server risponde, siamo sicuri al 100%.
       // Se è lento, sblocchiamo comunque l'interfaccia per non bloccare l'utente.
-      final roomRef = FirebaseDatabase.instance.ref("rooms/$roomId");
+      final roomRef = FirebaseDatabase.instanceFor(
+        app: Firebase.app(),
+        databaseURL: kDatabaseUrl,
+      ).ref("rooms/$roomId");
       try {
         await roomRef.onDisconnect().remove().timeout(const Duration(milliseconds: 2500));
         debugPrint("✅ onDisconnect registrato con successo");
@@ -327,6 +339,10 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
   }
 
   void _onClassicModeChanged(bool val) {
+    if (val && _playingDemoId != null) {
+      ttsManager.stop();
+      _playingDemoId = null;
+    }
     setState(() {
       _isClassicMode = val;
       if (_isClassicMode && _numPlayers < 5) {
@@ -735,30 +751,41 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
           color: colorScheme.onPrimary,
         ),
       ),
+      subtitle: Text(
+        "Selected: $_llmNarrator — tap any voice to preview",
+        style: TextStyle(
+          fontSize: 13,
+          color: colorScheme.onPrimary.withValues(alpha: 0.72),
+        ),
+      ),
       iconColor: colorScheme.onPrimary,
       collapsedIconColor: colorScheme.onPrimary,
       tilePadding: const EdgeInsets.symmetric(vertical: 2.0),
-      children: _narratorList.map((narrator) {
-        final String id = narrator['id'] as String;
-        final String desc = narrator['description'] as String;
-        final String assetPath = narrator['asset'] as String;
+      children: NarratorProfiles.all.map((profile) {
+        final String id = profile.id;
+        final String desc = profile.description;
+        final String assetPath = profile.imageAsset;
         final bool isSelected = _llmNarrator == id;
+        final bool isPlaying = _playingDemoId == id;
 
         return GestureDetector(
           onTap: () {
             setState(() {
               _llmNarrator = id;
             });
+            _playNarratorDemo(id);
           },
           child: Container(
             margin: const EdgeInsets.only(bottom: 12.0),
             padding: const EdgeInsets.all(12.0),
             decoration: BoxDecoration(
-              color: isSelected ? colorScheme.primary : Colors.transparent,
+              color: isSelected
+                  ? colorScheme.secondary.withValues(alpha: 0.12)
+                  : Colors.transparent,
               borderRadius: BorderRadius.circular(12),
               border: isSelected
                   ? Border.all(color: colorScheme.secondary, width: 2)
-                  : Border.all(color: Colors.transparent, width: 2),
+                  : Border.all(color: Colors.white24, width: 1),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -768,17 +795,30 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
                   backgroundColor: colorScheme.surface,
                   backgroundImage: AssetImage(assetPath),
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        id,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          color: colorScheme.onPrimary,
-                          fontSize: 17,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              id,
+                              style: theme.textTheme.bodyLarge?.copyWith(
+                                color: colorScheme.onPrimary,
+                                fontSize: 17,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          if (isSelected)
+                            Icon(
+                              Icons.check_circle,
+                              color: colorScheme.secondary,
+                              size: 20,
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -786,17 +826,77 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: colorScheme.onPrimary,
                           fontStyle: FontStyle.italic,
-                          fontSize: 15,
+                          fontSize: 14,
                         ),
                       ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () {
+                              setState(() => _llmNarrator = id);
+                              _playNarratorDemo(id);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isPlaying
+                                    ? Colors.orange
+                                    : colorScheme.secondary.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: isPlaying
+                                      ? Colors.orange
+                                      : colorScheme.secondary.withValues(alpha: 0.6),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    isPlaying
+                                        ? Icons.stop_rounded
+                                        : Icons.volume_up_rounded,
+                                    size: 16,
+                                    color: isPlaying
+                                        ? Colors.black
+                                        : colorScheme.onPrimary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    isPlaying ? "Playing demo..." : "Listen demo",
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: isPlaying
+                                          ? Colors.black
+                                          : colorScheme.onPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (isPlaying) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          '"${profile.demoPhrase}"',
+                          style: TextStyle(
+                            color: colorScheme.onPrimary.withValues(alpha: 0.85),
+                            fontSize: 12.5,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
-                if (isSelected)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8.0, top: 10),
-                    child: Icon(Icons.check_circle, color: colorScheme.secondary),
-                  )
               ],
             ),
           ),

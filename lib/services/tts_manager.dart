@@ -1,126 +1,157 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:audioplayers/audioplayers.dart';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show VoidCallback;
+import 'package:flutter/services.dart' show rootBundle;
+import 'narrator_profiles.dart';
+import 'pcm_audio_utils.dart';
 
-// Mobile/desktop-only imports — guarded so web doesn't crash at compile time.
-import 'tts_manager_io.dart' if (dart.library.html) 'tts_manager_web.dart'
-    as platform;
+import 'tts_manager_io.dart'
+    if (dart.library.js_interop) 'tts_manager_web.dart' as platform;
+
+enum AudioPlayResult {
+  playing,
+  muted,
+  autoplayBlocked,
+  unavailable,
+  cancelled,
+  error,
+}
 
 class TtsManager {
   static final TtsManager _instance = TtsManager._internal();
   factory TtsManager() => _instance;
   TtsManager._internal();
 
-  final AudioPlayer _audioPlayer = AudioPlayer();
-
   bool isMuted = false;
+
+  // In-memory cache of base64-encoded demo assets so host previews are instant.
+  final Map<String, String> _demoBase64Cache = {};
+
+  /// Synchronously unlocks browser Web Audio inside a direct user tap handler
+  /// (Create Game, Join Game, Ready, Start Game, Continue, Voice Demo, etc.).
+  void unlockAudio() {
+    platform.unlockPlatformAudio();
+  }
 
   void toggleMute() {
     isMuted = !isMuted;
-    if (isMuted) stop();
+    platform.setPlatformMuted(isMuted);
+    if (isMuted) {
+      stop();
+    } else {
+      unlockAudio();
+    }
   }
 
-  final String _apiUrl =
-      'https://texttospeech.googleapis.com/v1beta1/text:synthesize';
+  /// Compresses raw WAV/PCM bytes returned by Gemini Native TTS into a compact
+  /// ~120–150 KB MP3 (on Web) or 12 kHz WAV (on native) for RTDB broadcast.
+  Future<EncodedAudio> encodeForBroadcast(
+    Uint8List rawBytes,
+    String mimeType,
+  ) {
+    return platform.encodePlatformAudioForBroadcast(rawBytes, mimeType);
+  }
 
-  // Latest Gemini TTS model
-  static const String _ttsModel = 'gemini-2.5-flash-tts';
+  /// Backup neural TTS (Piper WASM on Web Host) — called ONLY when all 3 Gemini
+  /// Free Tier TTS models fail or reach their daily quota.
+  Future<EncodedAudio?> synthesizeBackupPiperAudio({
+    required String text,
+    required NarratorProfile profile,
+  }) {
+    return platform.synthesizePlatformBackupPiper(
+      text: text,
+      voiceId: profile.piperVoiceId,
+      playbackRate: profile.piperRate,
+    );
+  }
 
-  static final Map<String, Map<String, String>> _narratorVoiceConfig = {
-    'Bard storyteller': {
-      'voiceName': 'Rasalgethi',
-      'stylePrompt':
-          'Narrate with a charismatic, theatrical, and engaging tone. Speak with energy and clear intonation, like a master storyteller captivating a crowd.',
-    },
-    'Dark Wizard': {
-      'voiceName': 'Charon',
-      'stylePrompt':
-          'You are a dark wizard that warn a small village, speak in with a mysterious tone trying also to be fast and not think much on pauses.',
-    },
-    'Oracle': {
-      'voiceName': 'Aoede',
-      'stylePrompt':
-          'Speak with a seamless, unbroken, and majestic flow. Maintain a brisk and decisive pace. Connect your sentences smoothly without pausing, projecting regal confidence and continuous momentum.',
-    },
-    'Old folk': {
-      'voiceName': 'Algenib',
-      'stylePrompt':
-          'Speak with a gravelly, earthy, and experienced tone. Your voice carries the weight of years but remains strong and direct. Speak with nostalgic conviction and a steady rhythm.',
-    },
-  };
+  /// Plays broadcast story audio identically on every device & browser.
+  Future<AudioPlayResult> playStoryAudio({
+    required String storyId,
+    required String? audioBase64,
+    String audioMime = 'audio/mpeg',
+    VoidCallback? onEnded,
+  }) async {
+    if (audioBase64 == null || audioBase64.isEmpty) {
+      return AudioPlayResult.unavailable;
+    }
+    if (isMuted) {
+      return AudioPlayResult.muted;
+    }
 
-  /// Generates a TTS audio file and returns its path (or null on failure/web).
-  /// On web, returns null and lets the typewriter text carry the narration.
-  String _lastWebText = '';
-  String _lastWebNarrator = '';
+    final status = await platform.playPlatformBase64(
+      cacheKey: storyId,
+      base64Data: audioBase64,
+      mimeType: audioMime,
+      onEnded: onEnded,
+    );
 
-  Future<String?> generateAudioFile(String text, String narratorId) async {
-    if (text.trim().isEmpty) return null;
-    if (isMuted) return null;
+    return _mapStatus(status);
+  }
 
-    if (kIsWeb) {
-      // Use browser-native SpeechSynthesis: 100% free, zero billing, zero quota limits.
-      _lastWebText = text;
-      _lastWebNarrator = narratorId;
-      return 'web_speech';
+  /// Plays the bundled authentic Gemini TTS voice demo for a narrator persona
+  /// in the host room creation screen (instant, zero API quota consumed).
+  Future<AudioPlayResult> playDemoVoice(
+    String narratorId, {
+    VoidCallback? onEnded,
+  }) async {
+    unlockAudio();
+    // Explicit user demo click always plays audio even if previously muted.
+    final wasMuted = isMuted;
+    if (wasMuted) {
+      platform.setPlatformMuted(false);
     }
 
     try {
-      final config =
-          _narratorVoiceConfig[narratorId] ?? _narratorVoiceConfig['Bard storyteller']!;
-
-      final body = {
-        'input': {
-          'text': text,
-          'prompt': config['stylePrompt'],
-        },
-        'voice': {
-          'languageCode': 'en-US',
-          'modelName': _ttsModel,
-          'name': config['voiceName'],
-        },
-        'audioConfig': {
-          'audioEncoding': 'MP3',
-          'speakingRate': 1.0,
-          'pitch': 0,
-        },
-      };
-
-      // On mobile/desktop: use service account auth (safe — not in browser).
-      final response = await platform.postWithServiceAccount(
-        url: _apiUrl,
-        body: body,
-      );
-
-      if (response.statusCode == 200) {
-        final jsonResponse = json.decode(response.body);
-        final String audioContent = jsonResponse['audioContent'];
-        return await platform.saveTempAudio(audioContent);
-      } else {
-        print('[TtsManager] ❌ TTS error ${response.statusCode}: ${response.body}');
-        return null;
+      final profile = NarratorProfiles.resolve(narratorId);
+      String? b64 = _demoBase64Cache[profile.id];
+      if (b64 == null) {
+        final data = await rootBundle.load(profile.demoAudioAsset);
+        final bytes = data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        );
+        b64 = base64Encode(bytes);
+        _demoBase64Cache[profile.id] = b64;
       }
-    } catch (e) {
-      print('[TtsManager] ❌ TTS exception: $e');
-      return null;
-    }
-  }
 
-  Future<void> playAudioPath(String? path) async {
-    if (path == null || isMuted) return;
-    await stop();
-    if (kIsWeb && path == 'web_speech') {
-      platform.speakWeb(_lastWebText, _lastWebNarrator);
-      return;
+      final status = await platform.playPlatformBase64(
+        cacheKey: 'demo_${profile.id}',
+        base64Data: b64,
+        mimeType: 'audio/mpeg',
+        onEnded: () {
+          if (wasMuted && isMuted) {
+            platform.setPlatformMuted(true);
+          }
+          onEnded?.call();
+        },
+      );
+      return _mapStatus(status);
+    } catch (_) {
+      if (wasMuted && isMuted) {
+        platform.setPlatformMuted(true);
+      }
+      return AudioPlayResult.error;
     }
-    await _audioPlayer.play(DeviceFileSource(path));
   }
 
   Future<void> stop() async {
-    if (kIsWeb) {
-      platform.stopWeb();
+    await platform.stopPlatformAudio();
+  }
+
+  AudioPlayResult _mapStatus(String status) {
+    switch (status) {
+      case 'playing':
+        return AudioPlayResult.playing;
+      case 'muted':
+        return AudioPlayResult.muted;
+      case 'blocked':
+        return AudioPlayResult.autoplayBlocked;
+      case 'cancelled':
+        return AudioPlayResult.cancelled;
+      default:
+        return AudioPlayResult.error;
     }
-    await _audioPlayer.stop();
   }
 }
 

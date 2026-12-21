@@ -103,6 +103,7 @@ class _DeadRoleRevealScreenState extends State<DeadRoleRevealScreen> {
       }
       await _roomRef.update({
         "day_result": result,
+        "generated_stories/current_story": null,
         "state": "voting_results"
       });
     }
@@ -136,6 +137,7 @@ class _DeadRoleRevealScreenState extends State<DeadRoleRevealScreen> {
 
     await _roomRef.update({
       "day_result": result,
+      "generated_stories/current_story": null,
       "state": "voting_results"
     });
     _isCalculating = false;

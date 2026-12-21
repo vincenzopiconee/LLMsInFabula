@@ -207,6 +207,7 @@ class _PyreSessionPageState extends State<PyreSessionPage> {
 
     await _roomRef.update({
       "day_result": result,
+      "generated_stories/current_story": null,
       "state": "voting_results"
     });
   }

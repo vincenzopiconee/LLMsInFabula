@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:llm_in_fabula/functions/functions.dart';
+import 'package:llm_in_fabula/services/tts_manager.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'nighttime_page.dart';
@@ -157,6 +158,7 @@ class _RoleRevealScreenState extends State<RoleRevealScreen> {
                           ),
                         ),
                         onPressed: () {
+                          ttsManager.unlockAudio();
                           setState(() {
                             _isRoleRevealed = true;
                           });
@@ -284,6 +286,7 @@ class _RoleRevealScreenState extends State<RoleRevealScreen> {
                           ),
                         ),
                         onPressed: () {
+                          ttsManager.unlockAudio();
                           Navigator.pushReplacement(
                             context,
                             MaterialPageRoute(

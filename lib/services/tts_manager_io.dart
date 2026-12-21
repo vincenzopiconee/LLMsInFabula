@@ -1,66 +1,73 @@
-// Mobile / desktop implementation — uses service account auth.
+// Native (Android / iOS / macOS / Windows / Linux) platform audio implementation.
+// Plays the exact same broadcast MP3/WAV bytes received via Firebase RTDB.
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'package:googleapis_auth/auth_io.dart';
-import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'dart:typed_data';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart' show VoidCallback;
+import 'pcm_audio_utils.dart';
 
-final Map<String, dynamic> _serviceAccountConfig = {
-  "type": "service_account",
-  "project_id": const String.fromEnvironment('GCP_PROJECT_ID', defaultValue: 'llminfabula-1'),
-  "private_key_id": const String.fromEnvironment('GCP_PRIVATE_KEY_ID', defaultValue: 'YOUR_PRIVATE_KEY_ID'),
-  "private_key": const String.fromEnvironment('GCP_PRIVATE_KEY', defaultValue: 'YOUR_PRIVATE_KEY'),
-  "client_email": const String.fromEnvironment('GCP_CLIENT_EMAIL', defaultValue: 'YOUR_SERVICE_ACCOUNT_EMAIL'),
-  "client_id": const String.fromEnvironment('GCP_CLIENT_ID', defaultValue: ''),
-  "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-  "token_uri": "https://oauth2.googleapis.com/token",
-  "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
-  "client_x509_cert_url": "",
-  "universe_domain": "googleapis.com",
-};
+final AudioPlayer _nativePlayer = AudioPlayer();
+StreamSubscription<void>? _completeSub;
+bool _nativeMuted = false;
 
-Future<http.Response> postWithServiceAccount({
-  required String url,
-  required Map<String, dynamic> body,
-}) async {
-  final privateKey = _serviceAccountConfig['private_key']?.toString() ?? '';
-  if (privateKey.contains('YOUR_PRIVATE_KEY') || privateKey.isEmpty) {
-    throw UnsupportedError(
-      'Google Cloud Service Account credentials are not configured. Note: On Web, the browser-native Web Speech API is used instead.',
-    );
+void unlockPlatformAudio() {
+  // No user-gesture AudioContext unlock required on native platforms.
+}
+
+void setPlatformMuted(bool muted) {
+  _nativeMuted = muted;
+  if (_nativeMuted) {
+    unawaited(stopPlatformAudio());
   }
+}
 
-  final accountCredentials =
-      ServiceAccountCredentials.fromJson(_serviceAccountConfig);
-  final scopes = ['https://www.googleapis.com/auth/cloud-platform'];
-  final authClient =
-      await clientViaServiceAccount(accountCredentials, scopes);
+Future<void> stopPlatformAudio() async {
+  await _completeSub?.cancel();
+  _completeSub = null;
   try {
-    final response = await authClient.post(
-      Uri.parse(url),
-      headers: {'Content-Type': 'application/json'},
-      body: json.encode(body),
-    );
-    return response;
-  } finally {
-    authClient.close();
+    await _nativePlayer.stop();
+  } catch (_) {}
+}
+
+Future<EncodedAudio> encodePlatformAudioForBroadcast(
+  Uint8List rawBytes,
+  String mimeType,
+) async {
+  return PcmAudioUtils.downsampleToCompactWav(rawBytes, mimeType);
+}
+
+Future<String> playPlatformBase64({
+  required String cacheKey,
+  required String base64Data,
+  required String mimeType,
+  VoidCallback? onEnded,
+}) async {
+  if (_nativeMuted) return 'muted';
+  if (base64Data.isEmpty) return 'error';
+  try {
+    await stopPlatformAudio();
+    final bytes = base64Decode(base64Data);
+    if (onEnded != null) {
+      _completeSub = _nativePlayer.onPlayerComplete.listen((_) {
+        _completeSub?.cancel();
+        _completeSub = null;
+        onEnded();
+      });
+    }
+    await _nativePlayer.play(BytesSource(bytes));
+    return 'playing';
+  } catch (_) {
+    return 'error';
   }
 }
 
-Future<String?> saveTempAudio(String base64Audio) async {
-  final bytes = base64Decode(base64Audio);
-  final dir = await getTemporaryDirectory();
-  final fileName = 'tts_${DateTime.now().millisecondsSinceEpoch}.mp3';
-  final file = File('${dir.path}/$fileName');
-  await file.writeAsBytes(bytes);
-  return file.path;
+Future<EncodedAudio?> synthesizePlatformBackupPiper({
+  required String text,
+  required String voiceId,
+  required double playbackRate,
+}) async {
+  // Piper WASM backup is web-only; native hosts degrade cleanly to text-only if
+  // all 3 Gemini Free Tier TTS models are exhausted.
+  return null;
 }
-
-void speakWeb(String text, String narratorId) {
-  // No-op on mobile/desktop (mobile uses native AudioPlayer).
-}
-
-void stopWeb() {
-  // No-op on mobile/desktop.
-}
-

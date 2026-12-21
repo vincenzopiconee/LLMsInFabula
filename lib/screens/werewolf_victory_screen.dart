@@ -1,10 +1,13 @@
-import 'dart:async'; 
+import 'dart:async';
+import '../models/story_record.dart';
 import '../services/ai_story_generator.dart';
+import '../services/narrator_profiles.dart';
+import '../widgets/narrator_story_box.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:llm_in_fabula/functions/functions.dart';
-import 'package:llm_in_fabula/services/tts_manager.dart'; 
+import 'package:llm_in_fabula/services/tts_manager.dart';
 
 class WerewolvesWinScreen extends StatefulWidget {
   final String roomId;
@@ -24,27 +27,6 @@ class _WerewolvesWinScreenState extends State<WerewolvesWinScreen> {
   late DatabaseReference _roomRef;
   bool _isGenerating = false;
 
-  // --- STATI PER SINCRONIZZAZIONE AUDIO/TESTO ---
-  bool _isAudioLoading = false; 
-  String? _readyAudioFile;        
-  bool _audioProcessed = false;        
-  // ---------------------------------------------
-
-  // --- TYPEWRITER ---
-  String _displayedText = "";
-  Timer? _typewriterTimer;
-  final ScrollController _scrollController = ScrollController();
-  bool _isTyping = false;
-  // ------------------
-
-   // Mappa dall'id salvato nel DB al path dell'immagine
-  final Map<String, String> _narratorAssetMap = {
-    'Bard storyteller': 'assets/images/bard.png',
-    'Dark Wizard': 'assets/images/wizard.png',
-    'Oracle': 'assets/images/oracle.png',
-    'Old folk': 'assets/images/folk.png',
-  };
-
   @override
   void initState() {
     super.initState();
@@ -59,65 +41,33 @@ class _WerewolvesWinScreenState extends State<WerewolvesWinScreen> {
   @override
   void dispose() {
     ttsManager.stop();
-    _typewriterTimer?.cancel();
-    _scrollController.dispose();
     super.dispose();
   }
 
-  // --- LOGICA TYPEWRITER ---
-  void _startTypewriter(String fullText) {
-    if (_isTyping || _displayedText.isNotEmpty) return;
-
-    _isTyping = true;
-    _displayedText = "";
-    int currentIndex = 0;
-
-    _typewriterTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) {
-      if (currentIndex < fullText.length) {
-        if (mounted) {
-          setState(() {
-            _displayedText += fullText[currentIndex];
-            currentIndex++;
-          });
-          if (_scrollController.hasClients) {
-            _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-          }
-        }
-      } else {
-        _isTyping = false;
-        timer.cancel();
-      }
-    });
-  }
-
-  // --- LOGICA MUTE GLOBALE ---
-  void _toggleMute() {
-    setState(() {
-      ttsManager.toggleMute();
-      if (!ttsManager.isMuted && _readyAudioFile != null) {
-        ttsManager.playAudioPath(_readyAudioFile);
-      }
-    });
-  }
-
-  Future<void> _checkAndGenerateEnding() async {
+  Future<void> _checkAndGenerateEnding({bool forceRetry = false}) async {
     final snapshot = await _roomRef.get();
-    if (!snapshot.exists) return;
+    if (!snapshot.exists || snapshot.value is! Map) return;
 
     final data = snapshot.value as Map;
     final adminId = data['adminId'];
     final Map? stories = data['generated_stories'] as Map?;
+    final existing = StoryRecord.fromDynamic(
+      stories?['ending'],
+      fallbackSlot: 'ending',
+    );
 
-    if (stories != null && stories['ending'] != null) return;
-    
-    // Se non sono admin, non faccio nulla
+    if (!forceRetry &&
+        existing != null &&
+        (existing.isLoading || existing.isReady)) {
+      return;
+    }
+
     if (adminId != widget.uid) return;
 
-    setState(() => _isGenerating = true);
+    if (mounted) setState(() => _isGenerating = true);
 
     final aiGen = AiStoryGenerator(_roomRef);
-    // Chiamo il generatore specificando che hanno vinto i lupi
-    await aiGen.generateStory('victory_werewolves'); 
+    await aiGen.generateStory('victory_werewolves', forceRetry: forceRetry);
 
     if (mounted) setState(() => _isGenerating = false);
   }
@@ -131,11 +81,9 @@ class _WerewolvesWinScreenState extends State<WerewolvesWinScreen> {
       canPop: false,
       child: Scaffold(
         backgroundColor: colorScheme.primary,
-        // StreamBuilder per ascoltare la chiusura della stanza
         body: StreamBuilder(
           stream: _roomRef.onValue,
           builder: (context, snapshot) {
-            
             if (snapshot.hasData && snapshot.data!.snapshot.value == null) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (context.mounted) {
@@ -144,58 +92,25 @@ class _WerewolvesWinScreenState extends State<WerewolvesWinScreen> {
               });
               return const Center(child: CircularProgressIndicator());
             }
-            
+
             if (!snapshot.hasData || snapshot.data?.snapshot.value == null) {
-              return const Center(child: CircularProgressIndicator(color: Colors.white));
+              return const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              );
             }
 
             final data = snapshot.data!.snapshot.value as Map;
-            
-            // --- NECESSITIES FOR DISPLAYING LLM TALKING ---
             final settings = data['settings'] as Map? ?? {};
-            final String narratorStyle = settings['llmNarrator']?.toString() ?? "Narrator"; 
-            final String? narratorAsset = _narratorAssetMap[narratorStyle];
-            
+            final String narratorStyle =
+                settings['llmNarrator']?.toString() ?? NarratorProfiles.defaultId;
+            final bool isHost = data['adminId'] == widget.uid;
+
             final Map? stories = data['generated_stories'] as Map?;
-            final String? aiStoryText = stories?['ending']; 
-            final bool isStoryReady = aiStoryText != null && aiStoryText.isNotEmpty;
-            // ------------------------------------------------
-
-            // --- LOGICA SINCRONIZZAZIONE ---
-            if (isStoryReady && !_isAudioLoading && !_audioProcessed) {
-              _isAudioLoading = true;
-              
-              WidgetsBinding.instance.addPostFrameCallback((_) async {
-                String? audioFile = await ttsManager.generateAudioFile(aiStoryText, narratorStyle);
-                
-                if (context.mounted) {
-                  setState(() {
-                    _readyAudioFile = audioFile;
-                    _isAudioLoading = false;
-                    _audioProcessed = true;
-                  });
-
-                  if (audioFile != null && !ttsManager.isMuted) {
-                    ttsManager.playAudioPath(audioFile);
-                  }
-                  _startTypewriter(aiStoryText);
-                }
-              });
-            }
-
-            // --- GESTIONE STATI DI CARICAMENTO ---
-            bool showLoading = false;
-            String loadingMessage = "";
-
-            if (!isStoryReady) {
-              showLoading = true;
-              loadingMessage = _isGenerating 
-                  ? "The narrator is writing the ending..." 
-                  : "Waiting for the ending...";
-            } else if (_isAudioLoading) {
-              showLoading = true;
-              loadingMessage = "The narrator is clearing their throat...";
-            }
+            final StoryRecord? story = StoryRecord.fromDynamic(
+              stories?['ending'],
+              fallbackSlot: 'ending',
+            );
+            final bool showLoading = story == null || story.isLoading;
 
             return SafeArea(
               child: SizedBox.expand(
@@ -205,32 +120,12 @@ class _WerewolvesWinScreenState extends State<WerewolvesWinScreen> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const Spacer(flex: 2),
-                      /*
-                      Stack(
-                        children: [
-                          Positioned(
-                            top: 6,
-                            child: Text(
-                              'WEREWOLVES',
-                              style: TextStyle(fontSize: 50, fontWeight: FontWeight.w900, foreground: Paint()..color = const Color(0xFF8B0000), letterSpacing: 1),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                          Text(
-                            'WEREWOLVES',
-                            style: TextStyle(fontSize: 49, fontWeight: FontWeight.w900, color: colorScheme.onPrimary, letterSpacing: 2),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                      ),
-
-                      */
                       Flexible(
                         flex: 10,
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Stack(
-                            alignment: Alignment.center, // Assicura allineamento stack
+                            alignment: Alignment.center,
                             children: [
                               Positioned(
                                 top: 6,
@@ -238,10 +133,11 @@ class _WerewolvesWinScreenState extends State<WerewolvesWinScreen> {
                                   'WEREWOLVES',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
-                                    fontSize: 50, 
-                                    fontWeight: FontWeight.w900, 
-                                    foreground: Paint()..color = const Color(0xFF8B0000), 
-                                    letterSpacing: 1
+                                    fontSize: 50,
+                                    fontWeight: FontWeight.w900,
+                                    foreground: Paint()
+                                      ..color = const Color(0xFF8B0000),
+                                    letterSpacing: 1,
                                   ),
                                 ),
                               ),
@@ -249,115 +145,61 @@ class _WerewolvesWinScreenState extends State<WerewolvesWinScreen> {
                                 'WEREWOLVES',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  fontSize: 49, 
-                                  fontWeight: FontWeight.w900, 
-                                  foreground: Paint()..color = colorScheme.onPrimary,
-                                  letterSpacing: 2
+                                  fontSize: 49,
+                                  fontWeight: FontWeight.w900,
+                                  foreground: Paint()
+                                    ..color = colorScheme.onPrimary,
+                                  letterSpacing: 2,
                                 ),
                               ),
                             ],
                           ),
                         ),
                       ),
-
                       Text(
                         'Won',
-                        style: textTheme.titleLarge!.copyWith(fontSize: 45, fontWeight: FontWeight.w700, color: colorScheme.onPrimary),
+                        style: textTheme.titleLarge!.copyWith(
+                          fontSize: 45,
+                          fontWeight: FontWeight.w700,
+                          color: colorScheme.onPrimary,
+                        ),
                         textAlign: TextAlign.center,
                       ),
-
                       const Spacer(flex: 1),
-
                       Container(
                         width: 200,
                         height: 200,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          border: Border.all(color: const Color(0xFF8B0000), width: 8),
-                        ),
-                        child: const Center(
-                          child: Image(image: AssetImage('assets/images/logo.png'), width: 200, height: 200),
-                        ),
-                      ),
-
-                      const Spacer(flex: 4),
-
-                      Expanded(
-                        flex: 40,
-                        child: Container(
-                          width: double.infinity,
-                          decoration: BoxDecoration(color: colorScheme.secondary, borderRadius: BorderRadius.circular(16)),
-                          padding: const EdgeInsets.all(18),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(color: Colors.orange, width: 3),
-                                    ),
-                                    child: CircleAvatar(
-                                      radius: 26,
-                                      backgroundColor: Colors.grey[200],
-                                      backgroundImage: narratorAsset != null
-                                          ? AssetImage(narratorAsset)
-                                          : const AssetImage('assets/images/placeholder.png'),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Text(
-                                      narratorStyle, 
-                                      style: textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.bold, fontSize: 20, color: colorScheme.onSecondary),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  // PULSANTE MUTE
-                                  IconButton(
-                                    icon: Icon(
-                                      ttsManager.isMuted ? Icons.volume_off : Icons.volume_up, 
-                                      color: colorScheme.onSecondary, 
-                                      size: 24
-                                    ),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(),
-                                    onPressed: _toggleMute,
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 16),
-                              Expanded(
-                                  child: showLoading
-                                      ? Center(
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              CircularProgressIndicator(color: colorScheme.onSecondary),
-                                              const SizedBox(height: 10),
-                                              Text(
-                                                loadingMessage,
-                                                style: TextStyle(color: colorScheme.onSecondary, fontStyle: FontStyle.italic),
-                                              )
-                                            ],
-                                          ),
-                                        )
-                                      : SingleChildScrollView(
-                                          controller: _scrollController,
-                                          child: Text(
-                                            _displayedText, // Testo animato
-                                            style: textTheme.bodyMedium!.copyWith(fontSize: 20, color: colorScheme.onSecondary, height: 1.4),
-                                          ),
-                                        ),
-                                ),
-                            ],
+                          border: Border.all(
+                            color: const Color(0xFF8B0000),
+                            width: 8,
                           ),
                         ),
-                      ),      
-
+                        child: const Center(
+                          child: Image(
+                            image: AssetImage('assets/images/logo.png'),
+                            width: 200,
+                            height: 200,
+                          ),
+                        ),
+                      ),
+                      const Spacer(flex: 4),
+                      Expanded(
+                        flex: 40,
+                        child: NarratorStoryBox(
+                          narratorId: narratorStyle,
+                          story: story,
+                          backgroundColor: colorScheme.secondary,
+                          foregroundColor: colorScheme.onSecondary,
+                          writingMessage: 'The narrator is writing the ending...',
+                          waitingMessage: 'Waiting for the ending...',
+                          isGeneratingLocal: _isGenerating,
+                          isHost: isHost,
+                          onRetry: () => _checkAndGenerateEnding(forceRetry: true),
+                        ),
+                      ),
                       const Spacer(flex: 2),
-
                       SizedBox(
                         width: 200,
                         height: 58,
@@ -371,13 +213,17 @@ class _WerewolvesWinScreenState extends State<WerewolvesWinScreen> {
                               borderRadius: BorderRadius.circular(14),
                             ),
                           ),
-                          // Disabilita Exit mentre carica
-                          onPressed: (!showLoading) 
-                            ? () async {
-                              await ttsManager.stop();
-                              handleExit(context: context, roomRef: _roomRef, uid: widget.uid);
-                            } 
-                            : null,
+                          onPressed: (!showLoading)
+                              ? () async {
+                                  await ttsManager.stop();
+                                  if (!context.mounted) return;
+                                  handleExit(
+                                    context: context,
+                                    roomRef: _roomRef,
+                                    uid: widget.uid,
+                                  );
+                                }
+                              : null,
                           child: Text(
                             'Exit Game',
                             style: TextStyle(
@@ -396,7 +242,7 @@ class _WerewolvesWinScreenState extends State<WerewolvesWinScreen> {
             );
           },
         ),
-      )
+      ),
     );
   }
 }

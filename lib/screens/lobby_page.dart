@@ -4,6 +4,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'intro_game_page.dart';
 import 'classic/classic_intro_page.dart';
 import '../functions/functions.dart';
+import '../services/tts_manager.dart';
 import 'dart:math';
 
 const String kDatabaseUrl = 'https://llminfabula-1-default-rtdb.europe-west1.firebasedatabase.app';
@@ -41,6 +42,7 @@ class _LobbyPageState extends State<LobbyPage> {
   }
   
   Future<void> _toggleReady(bool currentStatus) async {
+    ttsManager.unlockAudio();
     await _roomRef.child("players/${widget.uid}/isReady").set(!currentStatus);
   }
 
@@ -54,6 +56,7 @@ class _LobbyPageState extends State<LobbyPage> {
   }
 
   Future<void> _startGame() async {
+    ttsManager.unlockAudio();
     final snapshot = await _roomRef.get();
     if (!snapshot.exists) return;
     final data = snapshot.value as Map;

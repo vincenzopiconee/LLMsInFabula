@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:llm_in_fabula/functions/functions.dart';
+import 'package:llm_in_fabula/services/tts_manager.dart';
 import 'recap_night_page.dart';
 import 'classic/classic_recap_night_page.dart';
 
@@ -37,6 +38,7 @@ class _DayTimeScreenState extends State<DayTimeScreen> {
 
   /// Funzione complessa: Calcola i risultati della notte
   Future<void> _calculateNightResults() async {
+    ttsManager.unlockAudio();
     final snapshot = await _roomRef.get();
     if (!snapshot.exists) return;
 
@@ -94,6 +96,7 @@ class _DayTimeScreenState extends State<DayTimeScreen> {
     // Salviamo chi è morto (o 'saved' o 'nobody') per mostrarlo nel Recap
     await _roomRef.update({
       "night_result": resultMessage,
+      "generated_stories/current_story": null,
       "state": "recap_night"
     });
   }

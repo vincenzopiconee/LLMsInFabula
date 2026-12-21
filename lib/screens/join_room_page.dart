@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/lobby_service.dart';
+import '../services/tts_manager.dart';
 import 'lobby_page.dart';
 
 class JoinRoomPage extends StatefulWidget {
@@ -26,6 +27,7 @@ class _JoinRoomPageState extends State<JoinRoomPage> {
   bool _isLoading = false;
 
   void _handleJoin() async {
+    ttsManager.unlockAudio();
     String roomCodeRaw = _codeController1.text +
         _codeController2.text +
         _codeController3.text +
