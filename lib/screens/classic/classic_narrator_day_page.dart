@@ -4,6 +4,7 @@ import 'package:firebase_database/firebase_database.dart';
 import '../../functions/functions.dart';
 import '../../functions/discussion_timer.dart';
 import '../../functions/voting_timer.dart';
+import '../../services/scene_assets.dart';
 import 'classic_voting_result_page.dart';
 
 class ClassicNarratorDayPage extends StatefulWidget {
@@ -109,6 +110,11 @@ class _ClassicNarratorDayPageState extends State<ClassicNarratorDayPage> {
             }
 
             final bool isVoting = (currentState == 'voting');
+            final String sceneAsset = SceneAssets.resolveForRoom(
+              phase: ScenePhase.discussion,
+              roomData: data,
+              roomId: widget.roomId,
+            );
             final screenWidth = MediaQuery.of(context).size.width;
             final horizontalPadding = screenWidth > 900 ? 64.0 : (screenWidth > 600 ? 40.0 : 20.0);
 
@@ -171,8 +177,8 @@ class _ClassicNarratorDayPageState extends State<ClassicNarratorDayPage> {
                                   ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(13),
-                                    child: const Image(
-                                      image: AssetImage('assets/images/discussion.png'),
+                                    child: Image(
+                                      image: AssetImage(sceneAsset),
                                       fit: BoxFit.cover,
                                     ),
                                   ),

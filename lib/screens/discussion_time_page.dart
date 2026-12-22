@@ -3,6 +3,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:llm_in_fabula/functions/functions.dart';
 import '../functions/discussion_timer.dart';
+import '../services/scene_assets.dart';
 import 'voting_time_page.dart'; 
 
 class DiscussionTimePage extends StatefulWidget {
@@ -109,6 +110,11 @@ class _DiscussionTimePageState extends State<DiscussionTimePage> {
               final String currentState = data['state'] ?? '';
               final String adminId = data['adminId'] ?? '';
               final bool isHost = (widget.uid == adminId);
+              final String sceneAsset = SceneAssets.resolveForRoom(
+                phase: ScenePhase.discussion,
+                roomData: data,
+                roomId: widget.roomId,
+              );
 
               final settings = data['settings'] != null ? Map<String, dynamic>.from(data['settings']) : {};
               final timeRules = settings['timeRules'] != null ? Map<String, dynamic>.from(settings['timeRules']) : {};
@@ -221,8 +227,8 @@ class _DiscussionTimePageState extends State<DiscussionTimePage> {
                                   ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(14),
-                                    child: const Image(
-                                      image: AssetImage('assets/images/discussion.png'),
+                                    child: Image(
+                                      image: AssetImage(sceneAsset),
                                       fit: BoxFit.cover,
                                     ),
                                   ),

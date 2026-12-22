@@ -4,6 +4,7 @@ import '../models/story_record.dart';
 import '../services/ai_story_generator.dart';
 import '../services/narrator_profiles.dart';
 import '../services/role_data.dart';
+import '../services/scene_assets.dart';
 import '../widgets/narrator_story_box.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -122,6 +123,11 @@ class _IntroGamePageState extends State<IntroGamePage> {
                 settings['llmNarrator']?.toString() ?? NarratorProfiles.defaultId;
             final String? state = data['state'];
             final String? adminId = data['adminId'];
+            final String sceneAsset = SceneAssets.resolveForRoom(
+              phase: ScenePhase.intro,
+              roomData: data,
+              roomId: widget.roomId,
+            );
 
             final Map? stories = data['generated_stories'] as Map?;
             final StoryRecord? story = StoryRecord.fromDynamic(
@@ -214,8 +220,8 @@ class _IntroGamePageState extends State<IntroGamePage> {
                                 ),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(15),
-                                  child: const Image(
-                                    image: AssetImage('assets/images/screen_intro.jpg'),
+                                  child: Image(
+                                    image: AssetImage(sceneAsset),
                                     fit: BoxFit.cover,
                                   ),
                                 ),

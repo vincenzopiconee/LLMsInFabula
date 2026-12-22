@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../services/lobby_service.dart';
 import '../services/narrator_profiles.dart';
 import '../services/tts_manager.dart';
+import '../widgets/adaptive_dropdown_picker.dart';
 
 class CreateRoomPage extends StatefulWidget {
   const CreateRoomPage({super.key});
@@ -492,55 +493,31 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
 
   Widget _buildNumPlayersDropdown(BuildContext context) {
     final theme = Theme.of(context);
-    final boxDecoration = BoxDecoration(
-      color: theme.colorScheme.surface,
-      borderRadius: BorderRadius.circular(10),
-    );
-    final textStyle = theme.textTheme.bodyLarge?.copyWith(
-      color: theme.colorScheme.onSecondary,
-      fontSize: 16,
-      fontWeight: FontWeight.bold,
-    );
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          "Number of Players",
-          style: theme.textTheme.bodyLarge?.copyWith(
-            fontSize: 19,
-            color: theme.colorScheme.onPrimary,
-          ),
-        ),
-        Container(
-          width: 55,
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: boxDecoration,
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<int>(
-              value: _numPlayers,
-              isExpanded: true,
-              icon: const Icon(Icons.arrow_drop_down, color: Colors.black),
-              dropdownColor: theme.colorScheme.surface,
-              style: textStyle,
-              onChanged: (int? newValue) {
-                if (newValue != null) {
-                  setState(() {
-                    _numPlayers = newValue;
-                    _calculateBalancedRoles(newValue);
-                  });
-                }
-              },
-              items: _playerCountOptions.map<DropdownMenuItem<int>>((int value) {
-                return DropdownMenuItem<int>(
-                  value: value,
-                  alignment: Alignment.center,
-                  child: Text(value.toString()),
-                );
-              }).toList(),
+        Expanded(
+          child: Text(
+            "Number of Players",
+            style: theme.textTheme.bodyLarge?.copyWith(
+              fontSize: 19,
+              color: theme.colorScheme.onPrimary,
             ),
           ),
+        ),
+        const SizedBox(width: 12),
+        AdaptiveNumberPicker(
+          value: _numPlayers,
+          options: _playerCountOptions,
+          onChanged: (int? newValue) {
+            if (newValue != null) {
+              setState(() {
+                _numPlayers = newValue;
+                _calculateBalancedRoles(newValue);
+              });
+            }
+          },
         ),
       ],
     );
@@ -576,15 +553,6 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
 
   Widget _buildRoleRow(BuildContext context, String role, int currentValue, ValueChanged<int?> onChanged) {
     final theme = Theme.of(context);
-    final boxDecoration = BoxDecoration(
-      color: theme.colorScheme.surface,
-      borderRadius: BorderRadius.circular(10),
-    );
-    final textStyle = theme.textTheme.bodyLarge?.copyWith(
-      color: theme.colorScheme.onSecondary,
-      fontSize: 16,
-      fontWeight: FontWeight.bold,
-    );
 
     // 1. Calcola il massimo consentito per QUESTO ruolo specifico
     int maxAllowed = _getMaxAllowedForRole(role);
@@ -607,35 +575,20 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            role,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onPrimary,
-              fontSize: 16,
-            ),
-          ),
-          Container(
-            width: 55,
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: boxDecoration,
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<int>(
-                value: currentValue,
-                isExpanded: true,
-                icon: const Icon(Icons.arrow_drop_down, color: Colors.black),
-                dropdownColor: theme.colorScheme.surface,
-                style: textStyle,
-                onChanged: onChanged,
-                items: validOptions.map((int value) {
-                  return DropdownMenuItem<int>(
-                    value: value,
-                    alignment: Alignment.center,
-                    child: Text(value.toString()),
-                  );
-                }).toList(),
+          Expanded(
+            child: Text(
+              role,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: theme.colorScheme.onPrimary,
+                fontSize: 16,
               ),
             ),
+          ),
+          const SizedBox(width: 12),
+          AdaptiveNumberPicker(
+            value: currentValue,
+            options: validOptions,
+            onChanged: onChanged,
           ),
         ],
       ),
@@ -676,14 +629,18 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onPrimary,
-              fontSize: 16,
+          Expanded(
+            child: Text(
+              label,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: theme.colorScheme.onPrimary,
+                fontSize: 16,
+              ),
             ),
           ),
+          const SizedBox(width: 12),
           Container(
+            height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 8.0),
             decoration: BoxDecoration(
               color: theme.colorScheme.surface,
@@ -699,7 +656,7 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
                 items: options.map((String value) => DropdownMenuItem<String>(
                   value: value,
                   alignment: Alignment.center,
-                  child: Text(value),
+                  child: Text(value, maxLines: 1, softWrap: false),
                 )).toList(),
               ),
             ),

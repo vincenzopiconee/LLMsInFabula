@@ -3,6 +3,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import '../../functions/functions.dart';
 import '../../services/role_data.dart';
+import '../../services/scene_assets.dart';
 import '../role_reveal_screen.dart';
 
 class ClassicIntroPage extends StatefulWidget {
@@ -84,6 +85,11 @@ class _ClassicIntroPageState extends State<ClassicIntroPage> {
             final String myRole = myData?['role'] ?? 'Farmer';
             final bool isNarrator = myRole == 'Narrator';
             final bool amIAdmin = widget.uid == adminId;
+            final String sceneAsset = SceneAssets.resolveForRoom(
+              phase: ScenePhase.intro,
+              roomData: data,
+              roomId: widget.roomId,
+            );
 
             if (state == 'reveal_roles' && !_hasNavigatedToRole) {
               _hasNavigatedToRole = true;
@@ -160,8 +166,8 @@ class _ClassicIntroPageState extends State<ClassicIntroPage> {
                                 ),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(15),
-                                  child: const Image(
-                                    image: AssetImage('assets/images/screen_intro.jpg'),
+                                  child: Image(
+                                    image: AssetImage(sceneAsset),
                                     fit: BoxFit.cover,
                                   ),
                                 ),

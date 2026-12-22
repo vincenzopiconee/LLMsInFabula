@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../../functions/functions.dart';
+import '../../services/scene_assets.dart';
 import '../discussion_time_page.dart';
 import '../dead_role_screen.dart';
 import '../spectator_game_screen_day.dart';
@@ -131,6 +132,11 @@ class _ClassicRecapNightPageState extends State<ClassicRecapNightPage> {
 
             final String nightResult = data['night_result']?.toString() ?? 'nobody';
             final Map? nightActions = data['night_actions'] as Map?;
+            final String sceneAsset = SceneAssets.resolveForRoom(
+              phase: ScenePhase.nightRecap,
+              roomData: data,
+              roomId: widget.roomId,
+            );
 
             // Navigation
             if (!_hasNavigated) {
@@ -251,8 +257,8 @@ class _ClassicRecapNightPageState extends State<ClassicRecapNightPage> {
                                 ),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(14),
-                                  child: const Image(
-                                    image: AssetImage('assets/images/tonight.png'),
+                                  child: Image(
+                                    image: AssetImage(sceneAsset),
                                     fit: BoxFit.cover,
                                   ),
                                 ),

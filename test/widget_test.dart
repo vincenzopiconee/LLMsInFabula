@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -7,6 +8,8 @@ import 'package:llm_in_fabula/models/story_record.dart';
 import 'package:llm_in_fabula/services/ai_story_generator.dart';
 import 'package:llm_in_fabula/services/narrator_profiles.dart';
 import 'package:llm_in_fabula/services/pcm_audio_utils.dart';
+import 'package:llm_in_fabula/services/scene_assets.dart';
+import 'package:llm_in_fabula/widgets/adaptive_dropdown_picker.dart';
 import 'package:llm_in_fabula/widgets/narrator_story_box.dart';
 
 void main() {
@@ -351,6 +354,238 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       expect(find.text('Dawn arrives.'), findsOneWidget);
       expect(find.byIcon(Icons.hearing_disabled), findsOneWidget);
+    });
+  });
+
+  group('AdaptiveNumberPicker widget', () {
+    testWidgets('stays compact for 1-digit values and expands cleanly for 2-digit values',
+        (tester) async {
+      int selected = 4;
+      final options = List<int>.generate(27, (i) => i + 4); // 4..30
+
+      Widget buildTestApp(StateSetter? outerSetState) {
+        return MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: StatefulBuilder(
+                builder: (context, setState) {
+                  return AdaptiveNumberPicker(
+                    value: selected,
+                    options: options,
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => selected = val);
+                      }
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(buildTestApp(null));
+
+      // Single digit "4" stays compact (56px wide)
+      final compactSize = tester.getSize(find.byType(AdaptiveNumberPicker));
+      expect(compactSize.width, 56.0);
+      expect(compactSize.height, 44.0);
+
+      // Open dropdown menu from compact state, verify "10" and scroll to "30"
+      await tester.tap(find.byType(DropdownButton<int>));
+      await tester.pumpAndSettle();
+
+      final menuScrollable = find.byType(Scrollable).last;
+      final tenInMenu = find.text('10').last;
+      expect(tenInMenu, findsOneWidget);
+      expect(tester.getSize(tenInMenu).height, lessThan(28.0));
+
+      await tester.scrollUntilVisible(
+        find.text('30'),
+        240,
+        scrollable: menuScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      // Verify "30" inside popup renders on a single line (no vertical wrap)
+      final thirtyInMenu = find.text('30').last;
+      final menuTextSize = tester.getSize(thirtyInMenu);
+      expect(menuTextSize.height, lessThan(28.0));
+
+      await tester.tap(thirtyInMenu);
+      await tester.pumpAndSettle();
+
+      // After selecting 30, container smoothly expands to 78px and keeps "30" on 1 line
+      expect(selected, 30);
+      final expandedSize = tester.getSize(find.byType(AdaptiveNumberPicker));
+      expect(expandedSize.width, 78.0);
+
+      final selectedTextFinder = find.descendant(
+        of: find.byType(AdaptiveNumberPicker),
+        matching: find.text('30'),
+      );
+      expect(selectedTextFinder, findsOneWidget);
+      final selectedTextWidget = tester.widget<Text>(selectedTextFinder);
+      expect(selectedTextWidget.maxLines, 1);
+      expect(selectedTextWidget.softWrap, isFalse);
+      expect(tester.getSize(selectedTextFinder).height, lessThan(28.0));
+
+      // Re-selecting a single digit shrinks back to 56px
+      await tester.tap(find.byType(DropdownButton<int>));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('4'),
+        -240,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('4').last);
+      await tester.pumpAndSettle();
+
+      expect(selected, 4);
+      expect(tester.getSize(find.byType(AdaptiveNumberPicker)).width, 56.0);
+    });
+
+    test('widthForValue scales predictably by digit count', () {
+      expect(AdaptiveNumberPicker.widthForValue(4), 56.0);
+      expect(AdaptiveNumberPicker.widthForValue(9), 56.0);
+      expect(AdaptiveNumberPicker.widthForValue(10), 78.0);
+      expect(AdaptiveNumberPicker.widthForValue(30), 78.0);
+      expect(AdaptiveNumberPicker.widthForValue(100), 92.0);
+    });
+  });
+
+  group('SceneAssets synchronized pool', () {
+    test('all 13 scene assets exist on disk and replace legacy watermarked assets', () {
+      expect(SceneAssets.introPool.length, 3);
+      expect(SceneAssets.nightRecapPool.length, 3);
+      expect(SceneAssets.discussionPool.length, 3);
+      expect(SceneAssets.votingEliminatedPool.length, 2);
+      expect(SceneAssets.votingSparedPool.length, 2);
+      expect(SceneAssets.allAssets.length, 13);
+
+      for (final assetPath in SceneAssets.allAssets) {
+        expect(
+          File(assetPath).existsSync(),
+          isTrue,
+          reason: 'Expected bundled scene asset to exist: $assetPath',
+        );
+      }
+
+      for (final legacyPath in const [
+        'assets/images/screen_intro.jpg',
+        'assets/images/tonight.png',
+        'assets/images/discussion.png',
+        'assets/images/result.png',
+      ]) {
+        expect(SceneAssets.allAssets, isNot(contains(legacyPath)));
+      }
+    });
+
+    test('is deterministic per room/seed and yields independent combinations across matches', () {
+      final roomData = {'sceneSeed': 987654321, 'roundNumber': 1, 'day_result': 'player_1'};
+
+      final first = SceneAssets.resolveForRoom(
+        phase: ScenePhase.nightRecap,
+        roomData: roomData,
+        roomId: 'ABCD',
+      );
+      final second = SceneAssets.resolveForRoom(
+        phase: ScenePhase.nightRecap,
+        roomData: roomData,
+        roomId: 'ABCD',
+      );
+      expect(first, equals(second));
+
+      // Verify independent phase combinations across many matches
+      final combos = <String>{};
+      for (int seed = 1; seed <= 250; seed++) {
+        final intro = SceneAssets.assetForPhase(phase: ScenePhase.intro, seed: seed);
+        final night = SceneAssets.assetForPhase(phase: ScenePhase.nightRecap, seed: seed);
+        final disc = SceneAssets.assetForPhase(phase: ScenePhase.discussion, seed: seed);
+        final elim = SceneAssets.assetForPhase(
+          phase: ScenePhase.votingResult,
+          seed: seed,
+          dayResult: 'victim_uid',
+        );
+        final spared = SceneAssets.assetForPhase(
+          phase: ScenePhase.votingResult,
+          seed: seed,
+          dayResult: 'nobody',
+        );
+        combos.add('$intro|$night|$disc|$elim|$spared');
+      }
+      expect(combos.length, greaterThan(40));
+    });
+
+    test('rotates without back-to-back repeats across rounds and respects voting outcome', () {
+      const seed = 424242;
+      final nights = {
+        SceneAssets.assetForPhase(phase: ScenePhase.nightRecap, seed: seed, round: 1),
+        SceneAssets.assetForPhase(phase: ScenePhase.nightRecap, seed: seed, round: 2),
+        SceneAssets.assetForPhase(phase: ScenePhase.nightRecap, seed: seed, round: 3),
+      };
+      expect(nights.length, 3);
+
+      final discussions = {
+        SceneAssets.assetForPhase(phase: ScenePhase.discussion, seed: seed, round: 1),
+        SceneAssets.assetForPhase(phase: ScenePhase.discussion, seed: seed, round: 2),
+        SceneAssets.assetForPhase(phase: ScenePhase.discussion, seed: seed, round: 3),
+      };
+      expect(discussions.length, 3);
+
+      final eliminatedRounds = {
+        SceneAssets.assetForPhase(
+          phase: ScenePhase.votingResult,
+          seed: seed,
+          round: 1,
+          dayResult: 'u_victim',
+        ),
+        SceneAssets.assetForPhase(
+          phase: ScenePhase.votingResult,
+          seed: seed,
+          round: 2,
+          dayResult: 'u_victim',
+        ),
+      };
+      expect(eliminatedRounds.length, 2);
+      for (final path in eliminatedRounds) {
+        expect(SceneAssets.votingEliminatedPool, contains(path));
+      }
+
+      final sparedRounds = {
+        SceneAssets.assetForPhase(
+          phase: ScenePhase.votingResult,
+          seed: seed,
+          round: 1,
+          dayResult: 'nobody',
+        ),
+        SceneAssets.assetForPhase(
+          phase: ScenePhase.votingResult,
+          seed: seed,
+          round: 2,
+          dayResult: 'nobody',
+        ),
+      };
+      expect(sparedRounds.length, 2);
+      for (final path in sparedRounds) {
+        expect(SceneAssets.votingSparedPool, contains(path));
+      }
+
+      // Missing seed falls back deterministically to roomId hash
+      final fallbackA = SceneAssets.resolveForRoom(
+        phase: ScenePhase.intro,
+        roomData: const {},
+        roomId: 'WOLF',
+      );
+      final fallbackB = SceneAssets.resolveForRoom(
+        phase: ScenePhase.intro,
+        roomData: const {},
+        roomId: 'WOLF',
+      );
+      expect(fallbackA, equals(fallbackB));
+      expect(SceneAssets.introPool, contains(fallbackA));
     });
   });
 }

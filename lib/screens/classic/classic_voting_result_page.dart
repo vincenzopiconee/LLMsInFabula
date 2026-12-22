@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../../functions/functions.dart';
+import '../../services/scene_assets.dart';
 import '../nighttime_page.dart';
 import 'classic_victory_screen.dart';
 
@@ -67,8 +68,11 @@ class _ClassicVotingResultPageState extends State<ClassicVotingResultPage> {
       final String nightDurationStr = timeRules['night'] ?? "2m";
       final int nightDurationSeconds = parseDuration(nightDurationStr);
 
+      final int nextRound = SceneAssets.parseRoundNumber(roomData) + 1;
+
       await _roomRef.update({
         "state": "night",
+        "roundNumber": nextRound,
         "day_votes": null,
         "night_actions": null,
         "tied_players": null,
@@ -128,6 +132,11 @@ class _ClassicVotingResultPageState extends State<ClassicVotingResultPage> {
             final bool isNarrator = (myRole == 'Narrator');
 
             final String dayResult = data['day_result']?.toString() ?? 'nobody';
+            final String sceneAsset = SceneAssets.resolveForRoom(
+              phase: ScenePhase.votingResult,
+              roomData: data,
+              roomId: widget.roomId,
+            );
 
             // Navigation
             if (!_hasNavigated) {
@@ -223,8 +232,8 @@ class _ClassicVotingResultPageState extends State<ClassicVotingResultPage> {
                                 ),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(14),
-                                  child: const Image(
-                                    image: AssetImage('assets/images/result.png'),
+                                  child: Image(
+                                    image: AssetImage(sceneAsset),
                                     fit: BoxFit.cover,
                                   ),
                                 ),

@@ -2,6 +2,7 @@ import 'dart:async';
 import '../models/story_record.dart';
 import '../services/ai_story_generator.dart';
 import '../services/narrator_profiles.dart';
+import '../services/scene_assets.dart';
 import '../widgets/narrator_story_box.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -206,6 +207,11 @@ class _RecapNightPageState extends State<RecapNightPage> {
             final String currentState = data['state'] ?? '';
             final playersMap = Map<String, dynamic>.from(data['players'] ?? {});
             final bool isHost = (adminId == widget.uid);
+            final String sceneAsset = SceneAssets.resolveForRoom(
+              phase: ScenePhase.nightRecap,
+              roomData: data,
+              roomId: widget.roomId,
+            );
 
             if (!_hasNavigated) {
               if (currentState == 'discussion') {
@@ -340,8 +346,8 @@ class _RecapNightPageState extends State<RecapNightPage> {
                                 ),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(14),
-                                  child: const Image(
-                                    image: AssetImage('assets/images/tonight.png'),
+                                  child: Image(
+                                    image: AssetImage(sceneAsset),
                                     fit: BoxFit.cover,
                                   ),
                                 ),

@@ -2,6 +2,7 @@ import 'dart:async';
 import '../models/story_record.dart';
 import '../services/ai_story_generator.dart';
 import '../services/narrator_profiles.dart';
+import '../services/scene_assets.dart';
 import '../widgets/narrator_story_box.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -130,6 +131,7 @@ class _VotingResultDayState extends State<VotingResultDay> {
         'state': 'victory_werewolves',
       });
     } else {
+      final int nextRound = SceneAssets.parseRoundNumber(roomData) + 1;
       await _roomRef.update({
         'night_actions': null,
         'day_votes': null,
@@ -138,6 +140,7 @@ class _VotingResultDayState extends State<VotingResultDay> {
         'pyre_votes': null,
         'tied_players': null,
         'generated_stories/current_story': null,
+        'roundNumber': nextRound,
         'state': 'night_phase',
       });
     }
@@ -198,6 +201,11 @@ class _VotingResultDayState extends State<VotingResultDay> {
             final adminId = data['adminId'];
             final String currentState = data['state'] ?? '';
             final bool isHost = (adminId == widget.uid);
+            final String sceneAsset = SceneAssets.resolveForRoom(
+              phase: ScenePhase.votingResult,
+              roomData: data,
+              roomId: widget.roomId,
+            );
 
             if (!_hasNavigated) {
               if (currentState == 'night_phase') {
@@ -305,8 +313,8 @@ class _VotingResultDayState extends State<VotingResultDay> {
                                 ),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(14),
-                                  child: const Image(
-                                    image: AssetImage('assets/images/result.png'),
+                                  child: Image(
+                                    image: AssetImage(sceneAsset),
                                     fit: BoxFit.cover,
                                   ),
                                 ),

@@ -2,6 +2,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'dart:math';
+import 'scene_assets.dart';
 
 class LobbyService {
   final DatabaseReference _dbRef = FirebaseDatabase.instanceFor(
@@ -51,6 +52,8 @@ class LobbyService {
       "adminId": uid,
       "state": "waiting",
       "creationTime": ServerValue.timestamp,
+      "sceneSeed": SceneAssets.generateSeed(),
+      "roundNumber": 1,
       "settings": {
         "gameMode": gameMode,
         "spectatorMode": isSpectator,

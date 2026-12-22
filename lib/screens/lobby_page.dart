@@ -4,6 +4,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'intro_game_page.dart';
 import 'classic/classic_intro_page.dart';
 import '../functions/functions.dart';
+import '../services/scene_assets.dart';
 import '../services/tts_manager.dart';
 import 'dart:math';
 
@@ -95,6 +96,10 @@ class _LobbyPageState extends State<LobbyPage> {
     if (isClassic && narratorId != null) {
       updates["players/$narratorId/role"] = "Narrator";
     }
+    if (data['sceneSeed'] == null) {
+      updates["sceneSeed"] = SceneAssets.generateSeed();
+    }
+    updates["roundNumber"] = 1;
     updates["state"] = "playing"; 
     await _roomRef.update(updates);
   }
